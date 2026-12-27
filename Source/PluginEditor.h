@@ -1,5 +1,8 @@
 #pragma once
 #include "PluginProcessor.h"
+#include "Dancer.h"
+#include <algorithm>
+#include <vector>
 
 // Knobs with a glowing arc
 struct NodLNF : public juce::LookAndFeel_V4
@@ -29,6 +32,17 @@ struct NodLNF : public juce::LookAndFeel_V4
         ptr.addRoundedRectangle (-1.5f, -rad * .7f, 3.f, rad * .3f, 1.5f);
         g.setColour (accent);
         g.fillPath (ptr, juce::AffineTransform::rotation (ang).translated (c.x, c.y));
+    }
+
+    void drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool hover, bool) override
+    {
+        const auto r = b.getLocalBounds().toFloat().reduced (1.f);
+        const bool on = b.getToggleState();
+        g.setColour (on ? accent : juce::Colour (hover ? 0x44ffffff : 0x22ffffff));
+        g.fillRoundedRectangle (r, r.getHeight() * .5f);
+        g.setColour (on ? juce::Colour (0xff07070b) : juce::Colours::white.withAlpha (.8f));
+        g.setFont (juce::Font (juce::FontOptions (10.5f, juce::Font::bold)));
+        g.drawText (b.getButtonText(), b.getLocalBounds(), juce::Justification::centred);
     }
 
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool hover, bool) override
@@ -97,38 +111,54 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int, int) override;
+    void tick (double nowMs);   // one animation frame
 
 private:
-    void timerCallback() override;
+    static constexpr int numKnobs = 8, numSegs = 6, numToggles = 4;
+    struct Spark { float x, y, vx, vy, life, size; };
+
+    void timerCallback() override { tick (juce::Time::getMillisecondCounterHiRes()); }
     int selectedSlot() const { return juce::jlimit (0, 2, (int) pv ("slot")); }
     void setPhoto (const juce::File&);
     void loadPhotos();
     void chooseFile();
-    const juce::Image* currentPhoto() const;
+    int currentSlot() const;    // photo on screen, -1 = none
+    Pose makePose (double beat) const;
+    void renderFigures();
     float pv (const char* id) const { return proc.apvts.getRawParameterValue (id)->load(); }
-    juce::Rectangle<float> themeDot (int i) const { return { (float) getWidth() - 100.f + (float) i * 28.f, 62.f, 18.f, 18.f }; }
+    juce::Rectangle<float> themeDot (int i) const { return { (float) getWidth() - 100.f + (float) i * 28.f, 22.f, 18.f, 18.f }; }
     juce::Rectangle<int> slotRect (int i) const;
-    void drawBackdrop (juce::Graphics&, float W, float stageH, float s) const;
+    void drawBackdrop (juce::Graphics&, float W, float stageH) const;
+    void drawStage (juce::Graphics&, float W, float stageH);
+    void drawCaption (juce::Graphics&, float W, float stageH) const;
 
     NodProcessor& proc;
     NodLNF lnf;
     juce::TextButton photoBtn { "PHOTO" }, clearBtn { "CLEAR" };
-    Segment segStyle, segBack, segCut, segFlip;
-    juce::Slider knob[6];
-    juce::Label lab[6];
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att[6];
+    juce::ToggleButton toggle[numToggles];
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> toggleAtt[numToggles];
+    Segment segDance, segStyle, segCrew, segBack, segCut, segFlip;
+    juce::Slider knob[numKnobs];
+    juce::Label lab[numKnobs];
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att[numKnobs];
     juce::TextEditor caption;
-    juce::Image photos[3];
+    juce::Image photos[3], scaled[3];
+    juce::String loadedPaths;
+    juce::Image lead, backup;                 // warped figures of the current frame
+    std::vector<juce::Image> trail;           // previous frames for the echo effect
     std::unique_ptr<juce::FileChooser> chooser;
-    juce::Rectangle<int> gRect[4];
+    juce::Rectangle<int> gRect[numSegs + 1];
     juce::Colour accent { 0xffc084fc };
     juce::Random rng;
-    double bobBeat = 0.0;
-    float hitS = 0.f, prevHit = 0.f;
-    int hitCount = 0;
-    juce::uint32 lastCutMs = 0;
+    std::vector<Spark> sparks;
+
+    double bobBeat = 0.0, lastMs = 0.0, lastCutMs = 0.0, quietMs = 0.0;
+    float kickEnv = 0.f, snareEnv = 0.f, dropEnv = 0.f, snareSide = 1.f;
+    juce::uint32 seenKicks = 0, seenSnares = 0;
+    int hitCount = 0, frame = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NodEditor)
 };
